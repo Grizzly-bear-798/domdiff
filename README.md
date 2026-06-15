@@ -82,6 +82,22 @@ parentNode.textContent;
 ```
 
 
+### How it works
+
+`domdiff` reconciles a parent's children cheapest-first. It begins by stripping
+the common **prefix** and **suffix** of the two lists, then tries a series of
+fast paths over whatever window remains: skip an unchanged list, append-only,
+remove-only, a single contiguous sub-sequence insertion/removal, a
+one-to-many/many-to-one replacement, and a whole-list reversal. Only when none
+of those apply does it fall back to a general sequence diff — Myers' `O(ND)`
+algorithm, with a Hunt–Szymanski longest-common-subsequence fallback past 50
+edits — which reuses matched nodes and moves each at most once.
+
+See [docs/ALGORITHM.md](./docs/ALGORITHM.md) for a full walkthrough of every
+strategy, how moves are minimized, the complexity of each path, and the edge
+cases (empty lists, full insertion/deletion, and pure re-orders).
+
+
 ### Compatibility:
 
 Every. JavaScript. Engine.

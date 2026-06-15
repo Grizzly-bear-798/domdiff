@@ -6,6 +6,48 @@ import {
   smartDiff
 } from './utils.js';
 
+/**
+ * Reconcile the children of `parentNode` from a current list to a future list,
+ * applying the minimal set of DOM insertions, removals, and moves.
+ *
+ * Both lists hold "generic" items: by default the items are the DOM nodes
+ * themselves, but any value can be used when a `node` accessor is supplied.
+ * Items are matched across the two lists with `compare`; a matched item is
+ * reused (and moved if needed) rather than recreated.
+ *
+ * Side effects: mutates `parentNode` in place via `insertBefore` /
+ * `removeChild` (through the helpers in `./utils.js`); invokes `node` once per
+ * DOM operation with an `info` hint (see below); and, when `parentNode` is a
+ * `<select>`, preserves its `selectedIndex` as options are inserted.
+ *
+ * @param {Node} parentNode The parent whose child nodes are updated in place.
+ * @param {any[]} currentNodes The list currently reflected in `parentNode`.
+ *   Must not contain `null` or `undefined` entries.
+ * @param {any[]} futureNodes The list to reflect after the call. Must not
+ *   contain `null`/`undefined` entries. The same array reference is returned.
+ * @param {object} [options] Optional configuration.
+ * @param {Node} [options.before=null] An existing child of `parentNode` used as
+ *   the tail insertion reference: nodes appended at the end are inserted before
+ *   it. When omitted, tail nodes go to the end. Resolved once via `node(before, 0)`.
+ * @param {(a: any, b: any) => boolean} [options.compare] Equality test that
+ *   decides whether a current item and a future item are "the same". Defaults
+ *   to loose equality (`a == b`).
+ * @param {(item: any, info: number) => Node} [options.node] Maps a generic item
+ *   to the node to operate on. Defaults to identity. Called once per DOM
+ *   operation with an `info` hint:
+ *   - `1`  the item is being inserted/appended,
+ *   - `0`  the item is used as an insert-_before_ reference,
+ *   - `-0` the item is used as an insert-_after_ reference (its `nextSibling`),
+ *   - `-1` the item is being removed.
+ * @returns {any[]} The `futureNodes` array, now reflected in `parentNode`,
+ *   ready to be stored as the next "current" list.
+ *
+ * @example
+ * let current = [a, c];
+ * current = domdiff(parentNode, current, [a, b, c]); // inserts b between a and c
+ *
+ * @see ../docs/ALGORITHM.md for how the diff and its fast paths work.
+ */
 const domdiff = (
   parentNode,     // where changes happen
   currentNodes,   // Array of current items/nodes
