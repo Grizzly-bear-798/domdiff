@@ -6,6 +6,47 @@ import {
   smartDiff
 } from './utils.js';
 
+/**
+ * Reconcile a parent element's child nodes from a current list to a future
+ * list, applying the minimum set of DOM mutations required.
+ *
+ * The algorithm proceeds through several escalating strategies:
+ *   1. Skip identical prefixes and suffixes (common-prefix / common-suffix).
+ *   2. Handle pure insertions or pure removals in a single pass.
+ *   3. Detect sub-sequence containment (one list is a contiguous subsequence
+ *      of the other) and only insert/remove the delta.
+ *   4. Handle 1-to-many or many-to-1 replacements directly.
+ *   5. Check for a fully reversed list and re-insert in one sweep.
+ *   6. Fall through to an O(ND) diff (Myers' algorithm, capped at 50 edits)
+ *      or, as a last resort, a simplified Hunt-Szymanski (LIS-based) diff.
+ *
+ * @param {Node} parentNode  The DOM element whose children will be mutated.
+ * @param {Array} currentNodes  Array of items/nodes currently in the list.
+ * @param {Array} futureNodes   Array of items/nodes representing the desired
+ *                              state. This same array reference is returned.
+ * @param {Object}  [options]           Optional configuration.
+ * @param {Node}    [options.before]    A reference child node before which all
+ *                                      new nodes should be inserted. When
+ *                                      `null` or omitted, nodes are appended
+ *                                      at the end.
+ * @param {Function} [options.compare]  `(a, b) => boolean` — identity
+ *                                      comparison function used to decide
+ *                                      whether two items represent the same
+ *                                      node. Defaults to loose equality (`==`).
+ * @param {Function} [options.node]     `(item, info) => Node` — callback that
+ *                                      resolves an item to the actual DOM node
+ *                                      to be inserted/removed. `info` values:
+ *                                        `1`  = appending
+ *                                        `0`  = used as insert-before reference
+ *                                       `-0`  = used as insert-after reference
+ *                                       `-1`  = being removed
+ *                                      Defaults to the identity function.
+ * @returns {Array} The `futureNodes` array, unchanged by reference, suitable
+ *                  for use as `currentNodes` in the next diff call.
+ * @sideeffects  Mutates `parentNode`'s children via `insertBefore` /
+ *               `removeChild` / `Node.remove()`. The `options.node` callback
+ *               is invoked for every DOM operation.
+ */
 const domdiff = (
   parentNode,     // where changes happen
   currentNodes,   // Array of current items/nodes
@@ -29,7 +70,8 @@ const domdiff = (
   let futureEnd = futureNodes.length;
   let futureStart = 0;
 
-  // common prefix
+  // Strip common prefix: advance both pointers while leading items match.
+  // This is O(min(n,m)) and avoids all DOM work for the shared head.
   while (
     currentStart < currentEnd &&
     futureStart < futureEnd &&
@@ -39,7 +81,9 @@ const domdiff = (
     futureStart++;
   }
 
-  // common suffix
+  // Strip common suffix: shrink both ranges while trailing items match.
+  // After both strips, [currentStart, currentEnd) and [futureStart, futureEnd)
+  // contain only the changed region.
   while (
     currentStart < currentEnd &&
     futureStart < futureEnd &&
@@ -52,11 +96,12 @@ const domdiff = (
   const currentSame = currentStart === currentEnd;
   const futureSame = futureStart === futureEnd;
 
-  // same list
+  // Both ranges are empty after stripping: lists are identical, nothing to do.
   if (currentSame && futureSame)
     return futureNodes;
 
-  // only stuff to add
+  // Current range is empty but future has items: pure insertion.
+  // Insert future[futureStart..futureEnd) before the appropriate anchor.
   if (currentSame && futureStart < futureEnd) {
     append(
       get,
@@ -69,7 +114,8 @@ const domdiff = (
     return futureNodes;
   }
 
-  // only stuff to remove
+  // Future range is empty but current has items: pure removal.
+  // Remove current[currentStart..currentEnd) from the DOM.
   if (futureSame && currentStart < currentEnd) {
     remove(
       get,
@@ -84,7 +130,10 @@ const domdiff = (
   const futureChanges = futureEnd - futureStart;
   let i = -1;
 
-  // 2 simple indels: the shortest sequence is a subsequence of the longest
+  // Simple indel check: if the shorter changed range is a contiguous
+  // subsequence of the longer one, we only need to insert/remove the delta.
+  // "Inner diff" when future is longer (items inserted around a subsequence);
+  // "Outer diff" when current is longer (items removed from around a subsequence).
   if (currentChanges < futureChanges) {
     i = indexOf(
       futureNodes,
@@ -145,8 +194,9 @@ const domdiff = (
     }
   }
 
-  // common case with one replacement for many nodes
-  // or many nodes replaced for a single one
+  // Handle 1-to-many or many-to-1 replacements: when one side has fewer
+  // than 2 items, we can simply append the new items then remove the old
+  // ones — no fancy diff needed.
   /* istanbul ignore else */
   if ((currentChanges < 2 || futureChanges < 2)) {
     append(
@@ -172,8 +222,9 @@ const domdiff = (
   // if one day it'll come out like the speediest thing ever to do
   // then I might add it in here too
 
-  // Extra: before going too fancy, what about reversed lists ?
-  //        This should bail out pretty quickly if that's not the case.
+  // Before invoking a full diff algorithm, check if the changed region is
+  // simply a complete reversal. This is O(n) to detect and O(n) DOM ops to
+  // fix by re-appending, which is cheaper than any general-purpose diff.
   if (
     currentChanges === futureChanges &&
     isReversed(
@@ -196,7 +247,10 @@ const domdiff = (
     return futureNodes;
   }
 
-  // last resort through a smart diff
+  // Last resort: run a general-purpose diff algorithm.
+  // smartDiff tries O(ND) (Myers) first (capped at 50 edits to avoid
+  // pathological cases), then falls back to a simplified Hunt-Szymanski
+  // (LIS-based) algorithm that always produces a valid result.
   smartDiff(
     get,
     parentNode,

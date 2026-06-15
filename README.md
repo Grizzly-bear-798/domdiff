@@ -28,6 +28,34 @@ A vDOM-less implementation of the [petit-dom](https://github.com/yelouafi/petit-
 
 The current goal is to have in about 1K the best DOM diffing library out there.
 
+
+#### How it works
+
+domdiff reconciles two flat child-node lists by cascading through a series of
+fast-path checks before falling back to a general-purpose algorithm:
+
+1. **Strip identical ends** — common prefix and suffix items are skipped in
+   O(min(N, M)) with zero DOM operations, narrowing the problem to the changed
+   region only.
+2. **Trivial cases** — if one side is empty, it's a pure insert or pure remove.
+   If both are empty, the lists are identical.
+3. **Subsequence containment** — if the shorter changed region appears
+   contiguously inside the longer one, only the delta items are inserted or
+   removed.
+4. **1-to-many / many-to-1** — when one side has fewer than 2 items, a direct
+   append-then-remove replaces a full diff.
+5. **Reversal detection** — a complete reversal of the changed region is
+   detected in O(K) and fixed with a single re-append sweep.
+6. **General-purpose diff** — Myers' O(ND) algorithm computes the shortest
+   edit script (capped at 50 iterations). If it bails out, a simplified
+   Hunt-Szymanski (LIS-based) algorithm takes over as a guaranteed fallback.
+   The resulting edit script is applied in two passes: insertions first (so
+   moved nodes land at their new position), then removals (skipping anything
+   that was moved rather than truly deleted).
+
+For a detailed walkthrough with diagrams, complexity analysis, and edge-case
+coverage, see [docs/ALGORITHM.md](docs/ALGORITHM.md).
+
 #### V1 breaking change
 
 The signature has moved from `parent, current[], future[], getNode(), beforeNode` to `parent, current[], future[], {before, compare(), node()}`.
